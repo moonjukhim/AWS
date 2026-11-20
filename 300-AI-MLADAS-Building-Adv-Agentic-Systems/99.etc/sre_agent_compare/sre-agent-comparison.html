@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SRE 에이전트 코드 품질 비교</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,sans-serif;color:#17283a;background:#f2f6fa}
+body{margin:0}main{max-width:1050px;margin:auto;padding:clamp(20px,5vw,60px)}
+h1{font-size:clamp(1.8rem,4vw,2.8rem);line-height:1.2;margin:0 0 .5em}
+h2{font-size:1.35rem;margin-top:1.8em}h3{font-size:1.06rem}
+p,td,th{line-height:1.65}code{overflow-wrap:anywhere;color:#07556a}
+.summary{padding:1rem 1.25rem;background:#e4f1f5;border-left:4px solid #087087}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;min-width:680px;background:white}
+th,td{border:1px solid #d7e1eb;padding:.75rem;text-align:left;vertical-align:top}
+thead th{background:#dceaf5}tbody th{width:18%;background:#edf3f8}td{width:41%}
+article{background:white;border:1px solid #d7e1eb;padding:0 1rem;margin:.8rem 0}
+.source,footer{font-size:.9rem;color:#40566b}footer{margin-top:2rem;border-top:1px solid #cad7e3}
+@media print{main{padding:0}table{min-width:0}tr,article{break-inside:avoid}.scroll{overflow:visible}}
+</style>
+</head>
+<body><main>
+<header><h1>SRE 에이전트 코드 품질 비교</h1>
+<p><time datetime="2026-11-20">2026년 11월 20일</time> · <code>SRE-agent.zip</code>과 <code>SRE_agent.zip</code></p></header>
+<p class="summary"><strong>에이전트 구현 완성도는 <code>SRE-agent.zip</code>이 더 높습니다.</strong> 조사 계획, 전문가 호출, 결과 집계를 LangGraph로 구성하고 MCP 도구 검색부터 API 요청 처리까지 연결했습니다. <code>SRE_agent.zip</code>은 조사 흐름이 읽기 쉽고 병렬 실행과 구조화된 보고서 설계가 좋습니다. 현재 도구 호출은 모의 데이터를 반환하고 운영 모드도 데모를 실행합니다.</p>
+
+<section><h2>항목별 비교</h2>
+<div class="scroll" role="region" aria-label="에이전트 코드 비교표" tabindex="0">
+<table>
+<thead><tr><th scope="col">기준</th><th scope="col">SRE-agent.zip</th><th scope="col">SRE_agent.zip</th></tr></thead>
+<tbody>
+<tr><th scope="row">오케스트레이션</th><td><code>StateGraph</code>와 <code>AgentState</code>로 상태 전이를 명시합니다. 전문가를 한 번에 하나씩 호출하고 Supervisor로 돌아갑니다.</td><td><code>investigate()</code>에서 분석, 계획, 실행, 종합 흐름을 따라갈 수 있습니다. <code>asyncio.gather()</code>로 독립 조사를 병렬 실행합니다.</td></tr>
+<tr><th scope="row">모델 출력 검증</th><td>조사 계획을 Pydantic 모델로 정의하고, 일부 경로에서 <code>with_structured_output()</code>을 사용합니다.</td><td>최종 보고서를 Pydantic으로 검증합니다. 중간 계획은 <code>dict</code>로 받아 <code>specialist</code>와 <code>description</code>을 바로 참조하므로 누락이나 타입 오류에 취약합니다.</td></tr>
+<tr><th scope="row">도구 연결</th><td>MCP Gateway에서 도구를 검색하고, 전문가별 허용 목록으로 필터링한 뒤 ReAct 에이전트에 연결합니다. 전문가 실행에 타임아웃을 적용합니다.</td><td>전문가별 호출 흐름이 단순합니다. <code>ToolCaller.call_tool()</code>은 Gateway URL이 설정되어 있어도 항상 <code>_mock_tool_call()</code>을 호출합니다.</td></tr>
+<tr><th scope="row">동시 요청과 실패 처리</th><td>요청마다 그래프 초기 상태를 생성합니다. 최종 결과가 비면 정상 HTTP 응답에 안내 메시지를 담아 반환하므로 호출자가 실패를 구별하기 어렵습니다.</td><td>공유 Supervisor에 시작 시간, 반복 횟수, 도구 목록을 저장합니다. 동시 요청에서 같은 인스턴스를 사용하면 조사 상태가 섞일 수 있습니다.</td></tr>
+<tr><th scope="row">테스트</th><td>메모리 단위 테스트와 계획·집계의 메모리 연동 테스트가 있습니다. 라우팅과 도구 실패를 검증하는 테스트는 확인되지 않았습니다.</td><td>요청·보고서 모델 테스트가 있습니다. 병렬 실행, 재조사, 도구 연동을 검증하는 테스트는 확인되지 않았습니다.</td></tr>
+</tbody>
+</table></div></section>
+
+<section><h2>운영에 영향을 주는 코드 문제</h2>
+<article><h3>SRE-agent.zip의 사용자별 메모리 격리</h3>
+<p><code>/invocations</code>는 요청 본문의 <code>user_id</code>와 <code>session_id</code>를 그래프에 전달합니다. Supervisor는 이 사용자 ID를 메모리 조회에 사용합니다. 코드에서 인증된 사용자와 요청 ID를 대조하는 검증은 확인되지 않았으므로, 배포 계층에서도 이를 강제하지 않으면 사용자 간 메모리 격리가 깨질 수 있습니다.</p>
+<p class="source">코드 근거 · <code>sre_agent/agent_runtime.py</code>의 <code>invoke_agent()</code>, <code>sre_agent/supervisor.py</code>의 <code>create_investigation_plan()</code></p></article>
+<article><h3>SRE_agent.zip의 재조사와 병렬 실행</h3>
+<p>신뢰도가 낮으면 조사 루프를 반복하지만 다음 계획에는 같은 <code>analysis</code>만 전달됩니다. 이전 발견 사항과 실패 원인이 다음 계획에 들어가지 않아 같은 도구를 반복 호출할 수 있습니다. 또한 비동기 <code>generate()</code> 안에서 동기 Bedrock <code>invoke_model()</code>을 실행하므로 모델 호출 중에는 이벤트 루프가 막힙니다.</p>
+<p class="source">코드 근거 · <code>src/agents/supervisor.py</code>의 <code>investigate()</code>, <code>src/utils/llm_client.py</code>의 <code>generate()</code></p></article></section>
+
+<section><h2>개발 기반 선택</h2>
+<p>하나를 기반으로 발전시킨다면 실제 도구 연동과 명시적인 상태 전이를 갖춘 <strong><code>SRE-agent.zip</code></strong>을 선택하겠습니다. <code>SRE_agent.zip</code>에서 도입할 만한 부분은 Pydantic 기반 최종 보고서와 서로 의존하지 않는 조사 단계의 병렬 실행입니다.</p></section>
+<footer><p><strong>검증 범위</strong> · 두 프로젝트의 에이전트 소스는 Python 구문 검사를 통과했습니다. 비교는 정적 코드 검토를 바탕으로 했습니다. 검토 환경에 <code>pytest</code>가 없어 테스트를 실행하지 못했으며, AWS 및 MCP Gateway 연동은 실행으로 검증하지 않았습니다.</p></footer>
+</main></body>
+</html>
